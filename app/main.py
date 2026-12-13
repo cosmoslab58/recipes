@@ -2,6 +2,7 @@
 recipes in a fixed format and upvote; the most-voted recipes rise to the top."""
 import asyncio
 import base64
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -14,13 +15,18 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 import yaml
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
 from . import mail
 from .db import DB
@@ -65,7 +71,18 @@ def create_app(env: dict | None = None) -> FastAPI:
     secure = base.startswith("https://")
     db = DB(Path(e.get("DATA_DIR", "data")) / "recipes.db")
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        async with _app.state.mcp.session_manager.run():
+            yield
+
+    app = FastAPI(title="cosmoslab recipes API", version="1.0.0", lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
+                  openapi_url="/api/openapi.json",
+                  description="Community recipes ranked by votes. Reads are open; adding and voting need a personal "
+                              "token from /me sent as `Authorization: Bearer cr_...`. MCP server at /mcp.")
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"],
+                       allow_headers=["Authorization", "Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version"],
+                       expose_headers=["Mcp-Session-Id"])
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.globals.update(google=bool(g_id and g_secret), turnstile=ts_key if ts_secret else "", base=base, tags_all=TAGS, limits=LIMITS, maxes=MAX, reasons=REASONS,
@@ -167,6 +184,10 @@ def create_app(env: dict | None = None) -> FastAPI:
         resp: Response = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.url.path == "/api/docs":
+            resp.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data: https://fastapi.tiangolo.com; "
+                                                       "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                                                       "style-src 'self' https://cdn.jsdelivr.net; frame-ancestors 'none'")
         resp.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self'; style-src 'self'; "
                                 "script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; "
                                 "form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'")
@@ -178,9 +199,7 @@ def create_app(env: dict | None = None) -> FastAPI:
         db.one("SELECT 1")
         return PlainTextResponse("ok")
 
-    @app.get("/", response_class=HTMLResponse)
-    def index(request: Request, sort: str = "top", q: str = "", tag: str = "", page_no: int = 1):
-        sort = "new" if sort == "new" else "top"
+    def search(q: str = "", tag: str = "", sort: str = "top", limit: int = 50, offset: int = 0) -> list[dict]:
         where, args = ["r.deleted=0", "r.hidden=0"], []
         for w in q.lower().split()[:6]:
             where.append("(lower(r.name) LIKE ? OR lower(r.description) LIKE ? OR lower(r.ingredients) LIKE ?)")
@@ -189,14 +208,75 @@ def create_app(env: dict | None = None) -> FastAPI:
             where.append("r.tags LIKE ?")
             args.append(f'%"{tag}"%')
         order = "r.created DESC" if sort == "new" else "r.votes DESC, r.created DESC"
-        page_no = max(1, page_no)
         rows = db.q(f"SELECT r.*, u.name AS author FROM recipes r JOIN users u ON u.id=r.user_id "
-                    f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 51 OFFSET ?", *args, (page_no - 1) * 50)
+                    f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?", *args, limit, max(0, offset))
+        return [load(r) for r in rows]
+
+    def create_recipe(u, form: dict) -> tuple[str | None, list[str]]:
+        r, errors = validate(form)
+        if not errors and not (db.allow("post", str(u["id"]), 5, 86400) or is_owner(u)):
+            errors = ["You can post up to 5 recipes a day. Try again tomorrow."]
+        if errors:
+            return None, errors
+        base_slug, slug, n = slugify(r["name"]), None, 1
+        while True:
+            slug = base_slug if n == 1 else f"{base_slug}-{n}"
+            if slug not in RESERVED and not db.one("SELECT 1 FROM recipes WHERE slug=?", slug):
+                break
+            n += 1
+        now = time.time()
+        db.run("INSERT INTO recipes (slug,user_id,name,description,servings,minutes,ingredients,steps,notes,tags,"
+               "created,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", slug, u["id"], r["name"], r["description"],
+               r["servings"], r["minutes"], json.dumps(r["ingredients"]), json.dumps(r["steps"]),
+               json.dumps(r["notes"]), json.dumps(r["tags"]), now, now)
+        if not is_owner(u):
+            notify(f"New recipe: {r['name']}", f"{u['name']} posted {base}/{slug}\n\nDelete it from that page if it doesn't belong.\n")
+        ping([f"{base}/{slug}", f"{base}/"])
+        return slug, []
+
+    def set_vote(u, r: dict, on: bool) -> None:
+        if r["user_id"] == u["id"]:
+            return
+        has = db.one("SELECT 1 FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"])
+        if has and not on:
+            db.tx([("DELETE FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"]),
+                   ("UPDATE recipes SET votes=votes-1 WHERE id=?", r["id"])])
+        elif on and not has and db.allow("vote", str(u["id"]), 200, 86400):
+            db.tx([("INSERT INTO votes VALUES (?,?,?)", u["id"], r["id"], time.time()),
+                   ("UPDATE recipes SET votes=votes+1 WHERE id=?", r["id"])])
+
+    def public(r: dict) -> dict:
+        return {"slug": r["slug"], "url": r["url"], "name": r["name"], "description": r["description"],
+                "author": r["author"] or "cosmoslab", "servings": r["servings"], "minutes": r["minutes"],
+                "tags": r["tags"], "votes": r["votes"], "ingredients": r["ingredients"], "steps": r["steps"],
+                "notes": r["notes"], "created": dt.datetime.fromtimestamp(r["created"], dt.UTC).isoformat(timespec="seconds")}
+
+    def summary(r: dict) -> dict:
+        d = public(r)
+        for k in ("ingredients", "steps", "notes"):
+            d.pop(k)
+        return d
+
+    def token_user(auth: str | None):
+        if not auth or not auth.lower().startswith("bearer "):
+            return None
+        th = h(auth[7:].strip())
+        row = db.one("SELECT u.* FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.hash=?", th)
+        if not row or row["banned"] or not row["name"]:
+            return None
+        db.run("UPDATE api_tokens SET last_used=? WHERE hash=?", time.time(), th)
+        return row
+
+    @app.get("/", response_class=HTMLResponse)
+    def index(request: Request, sort: str = "top", q: str = "", tag: str = "", page_no: int = 1):
+        sort = "new" if sort == "new" else "top"
+        page_no = max(1, page_no)
+        rows = search(q, tag, sort, 51, (page_no - 1) * 50)
         mine = set()
         u = me(request)
         if u:
             mine = {r["recipe_id"] for r in db.q("SELECT recipe_id FROM votes WHERE user_id=?", u["id"])}
-        return page(request, "index.html", recipes=[load(r) for r in rows[:50]], more=len(rows) > 50,
+        return page(request, "index.html", recipes=rows[:50], more=len(rows) > 50,
                     sort=sort, q=q, tag=tag if tag in TAGS else "", page_no=page_no, voted=mine)
 
     @app.get("/robots.txt", response_class=PlainTextResponse)
@@ -344,9 +424,14 @@ def create_app(env: dict | None = None) -> FastAPI:
         u = me(request)
         if not u:
             return to_login(request)
+        return me_render(request, u, next=next)
+
+    def me_render(request: Request, u, status: int = 200, **ctx) -> HTMLResponse:
         mine = [load(r) for r in db.q("SELECT r.*, ? AS author FROM recipes r WHERE user_id=? AND deleted=0 "
                                       "ORDER BY created DESC", u["name"], u["id"])]
-        return page(request, "me.html", mine=mine, next=next)
+        tokens = db.q("SELECT label, created, last_used FROM api_tokens WHERE user_id=? ORDER BY created", u["id"])
+        ctx.setdefault("next", "/")
+        return page(request, "me.html", status, mine=mine, tokens=tokens, **ctx)
 
     @app.post("/me", response_class=HTMLResponse)
     def me_save(request: Request, name: str = Form(""), next: str = Form("/")):
@@ -364,8 +449,7 @@ def create_app(env: dict | None = None) -> FastAPI:
         elif name.lower() in {"cosmoslab", "admin", "moderator"} and not is_owner(u):
             err = "That name is reserved."
         if err:
-            mine = []
-            return page(request, "me.html", 400, mine=mine, next=next, error=err, name_value=name)
+            return me_render(request, u, 400, next=next, error=err, name_value=name)
         db.run("UPDATE users SET name=? WHERE id=?", name, u["id"])
         nxt = next if next.startswith("/") and not next.startswith("//") else "/"
         return RedirectResponse(nxt, status_code=303)
@@ -396,25 +480,9 @@ def create_app(env: dict | None = None) -> FastAPI:
         f = await request.form()
         form = {k: f.get(k, "") for k in ("name", "description", "servings", "minutes", "ingredients", "steps", "notes")}
         form["tags"] = f.getlist("tags")
-        r, errors = validate(form)
-        if not errors and not (db.allow("post", str(u["id"]), 5, 86400) or is_owner(u)):
-            errors = ["You can post up to 5 recipes a day. Try again tomorrow."]
+        slug, errors = create_recipe(u, form)
         if errors:
             return page(request, "edit.html", 400, r={}, form=form, errors=errors, action="/new")
-        base_slug, slug, n = slugify(r["name"]), None, 1
-        while True:
-            slug = base_slug if n == 1 else f"{base_slug}-{n}"
-            if slug not in RESERVED and not db.one("SELECT 1 FROM recipes WHERE slug=?", slug):
-                break
-            n += 1
-        now = time.time()
-        db.run("INSERT INTO recipes (slug,user_id,name,description,servings,minutes,ingredients,steps,notes,tags,"
-               "created,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", slug, u["id"], r["name"], r["description"],
-               r["servings"], r["minutes"], json.dumps(r["ingredients"]), json.dumps(r["steps"]),
-               json.dumps(r["notes"]), json.dumps(r["tags"]), now, now)
-        if not is_owner(u):
-            notify(f"New recipe: {r['name']}", f"{u['name']} posted {base}/{slug}\n\nDelete it from that page if it doesn't belong.\n")
-        ping([f"{base}/{slug}", f"{base}/"])
         return RedirectResponse(f"/{slug}", status_code=303)
 
     @app.get("/{slug}/edit", response_class=HTMLResponse)
@@ -474,13 +542,8 @@ def create_app(env: dict | None = None) -> FastAPI:
         r = get_recipe(slug, request)
         if not r:
             return page(request, "404.html", 404)
-        if r["user_id"] != u["id"]:
-            if db.one("SELECT 1 FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"]):
-                db.tx([("DELETE FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"]),
-                       ("UPDATE recipes SET votes=votes-1 WHERE id=?", r["id"])])
-            elif db.allow("vote", str(u["id"]), 200, 86400):
-                db.tx([("INSERT INTO votes VALUES (?,?,?)", u["id"], r["id"], time.time()),
-                       ("UPDATE recipes SET votes=votes+1 WHERE id=?", r["id"])])
+        voted = db.one("SELECT 1 FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"])
+        set_vote(u, r, not voted)
         back = request.headers.get("referer", "")
         dest = urlparse(back)
         go = (dest.path or "/") + (f"?{dest.query}" if dest.query else "") if dest.netloc == urlparse(base).netloc else f"/{slug}"
@@ -537,6 +600,206 @@ def create_app(env: dict | None = None) -> FastAPI:
                    ("UPDATE recipes SET hidden=1 WHERE user_id=?", r["user_id"]),
                    ("DELETE FROM sessions WHERE user_id=?", r["user_id"])])
         return RedirectResponse("/admin", status_code=303)
+
+    # ---- personal API tokens (made on /me, shown once)
+    @app.post("/me/tokens", response_class=HTMLResponse)
+    def token_new(request: Request, label: str = Form("")):
+        if not same_origin(request):
+            return bad_request()
+        u = me(request)
+        if not u or not u["name"]:
+            return to_login(request)
+        if db.one("SELECT COUNT(*) AS n FROM api_tokens WHERE user_id=?", u["id"])["n"] >= 5:
+            return me_render(request, u, error="You can have up to 5 tokens. Revoke one first.")
+        tok = "cr_" + secrets.token_urlsafe(32)
+        db.run("INSERT INTO api_tokens VALUES (?,?,?,?,NULL)", h(tok), u["id"], " ".join(label.split())[:40] or "token", time.time())
+        return me_render(request, u, new_token=tok)
+
+    @app.post("/me/tokens/{n}/revoke")
+    def token_revoke(request: Request, n: int):
+        if not same_origin(request):
+            return bad_request()
+        u = me(request)
+        if not u:
+            return to_login(request)
+        rows = db.q("SELECT hash FROM api_tokens WHERE user_id=? ORDER BY created", u["id"])
+        if 0 <= n < len(rows):
+            db.run("DELETE FROM api_tokens WHERE hash=?", rows[n]["hash"])
+        return RedirectResponse("/me", status_code=303)
+
+    # ---- public JSON API (reads open to all; writes need a personal token: Authorization: Bearer cr_...)
+    api_err = lambda status, msg: JSONResponse({"error": msg}, status_code=status)
+
+    def api_limit(request: Request) -> bool:
+        return db.allow("api", ip(request), 600, 3600)
+
+    @app.get("/api/recipes", tags=["recipes"], summary="Search or list recipes")
+    def api_list(request: Request, q: str = "", tag: str = "", sort: str = "top", limit: int = 20, offset: int = 0):
+        """Recipes ranked by votes (`sort=top`) or newest first (`sort=new`). `q` matches name, description and
+        ingredients; `tag` is one of /api/tags. Returns summaries; fetch one recipe for ingredients and steps."""
+        if not api_limit(request):
+            return api_err(429, "Too many requests. Try again later.")
+        rows = search(q, tag, "new" if sort == "new" else "top", max(1, min(limit, 100)), offset)
+        return {"recipes": [summary(r) for r in rows], "count": len(rows)}
+
+    @app.get("/api/recipes/{slug}", tags=["recipes"], summary="One recipe with ingredients and steps")
+    def api_get(request: Request, slug: str):
+        if not api_limit(request):
+            return api_err(429, "Too many requests. Try again later.")
+        r = get_recipe(slug, request)
+        return public(r) if r else api_err(404, "No such recipe.")
+
+    @app.get("/api/tags", tags=["recipes"], summary="The fixed list of tags")
+    def api_tags():
+        return {"tags": TAGS}
+
+    @app.get("/api/format", tags=["recipes"], summary="The recipe format and its limits")
+    def api_format():
+        return {"fields": {"name": f"text, 3-{LIMITS['name']} chars", "description": f"one line, 10-{LIMITS['description']} chars",
+                           "servings": "integer 1-24", "minutes": "integer 1-1440, optional",
+                           "ingredients": f"list of 2-{MAX['ingredients']} lines, each <= {LIMITS['ingredient']} chars",
+                           "steps": f"list of 1-{MAX['steps']} lines, each <= {LIMITS['step']} chars",
+                           "notes": f"list of 0-{MAX['notes']} lines, each <= {LIMITS['note']} chars",
+                           "tags": f"up to {MAX['tags']} of /api/tags"},
+                "rules": ["No links or web addresses anywhere.", "No stories: ingredients and steps only.",
+                          "Up to 5 new recipes per person per day."]}
+
+    def form_from_json(d: dict) -> dict:
+        def lines(v):
+            return "\n".join(str(x) for x in v) if isinstance(v, list) else str(v or "")
+        return {"name": str(d.get("name") or ""), "description": str(d.get("description") or ""),
+                "servings": str(d.get("servings") or ""), "minutes": str(d.get("minutes") or ""),
+                "ingredients": lines(d.get("ingredients")), "steps": lines(d.get("steps")),
+                "notes": lines(d.get("notes")), "tags": [str(t) for t in (d.get("tags") or [])]}
+
+    @app.post("/api/recipes", tags=["recipes"], summary="Add a recipe (needs a personal token)", status_code=201)
+    async def api_add(request: Request):
+        u = token_user(request.headers.get("authorization"))
+        if not u:
+            return api_err(401, f"Send Authorization: Bearer <token>. Make a token at {base}/me.")
+        try:
+            body = await request.json()
+        except ValueError:
+            return api_err(400, "Send a JSON body.")
+        slug, errors = create_recipe(u, form_from_json(body if isinstance(body, dict) else {}))
+        if errors:
+            return JSONResponse({"error": "Recipe not accepted.", "problems": errors}, status_code=422)
+        return JSONResponse(public(get_recipe(slug, request)), status_code=201)
+
+    @app.post("/api/recipes/{slug}/vote", tags=["recipes"], summary="Upvote (or `{\"up\": false}` to take it back)")
+    async def api_vote(request: Request, slug: str):
+        u = token_user(request.headers.get("authorization"))
+        if not u:
+            return api_err(401, f"Send Authorization: Bearer <token>. Make a token at {base}/me.")
+        r = get_recipe(slug, request)
+        if not r:
+            return api_err(404, "No such recipe.")
+        try:
+            up = bool((await request.json()).get("up", True))
+        except (ValueError, AttributeError):
+            up = True
+        set_vote(u, r, up)
+        return public(get_recipe(slug, request))
+
+    # ---- MCP server (Streamable HTTP at /mcp): the same reads and writes for AI assistants
+    mcp = MCPServer(name="cosmoslab-recipes", title="cosmoslab recipes", version="1.0.0", website_url=base,
+                    instructions=("Community recipes, ranked by votes. Recipes are a fixed format: ingredients and steps, "
+                                  "no stories or links. Search first, then get_recipe for the full recipe. Adding or "
+                                  f"voting needs the user's personal token from {base}/me, sent as an Authorization: Bearer header."))
+
+    def mcp_user(ctx: Context):
+        u = token_user((ctx.headers or {}).get("authorization"))
+        if not u:
+            raise ToolError(f"This needs the user's personal token from {base}/me, configured as an Authorization: Bearer header.")
+        return u
+
+    @mcp.tool()
+    def search_recipes(query: str = "", tag: str = "", sort: Literal["top", "new"] = "top", limit: int = 10) -> dict:
+        """Search community recipes by name, description or ingredient. Top = most upvoted first; new = newest first.
+        `tag` must be one of list_tags(). Returns summaries with a slug for get_recipe."""
+        rows = search(query, tag, sort, max(1, min(limit, 50)))
+        return {"recipes": [summary(r) for r in rows]}
+
+    @mcp.tool(name="get_recipe")
+    def mcp_get_recipe(slug: str) -> dict:
+        """The full recipe: ingredients, steps, notes, servings, minutes, votes and its web page."""
+        r = db.one("SELECT r.*, u.name AS author FROM recipes r JOIN users u ON u.id=r.user_id "
+                   "WHERE r.slug=? AND r.deleted=0 AND r.hidden=0", slug)
+        if not r:
+            raise ToolError("No such recipe. Use search_recipes to find a slug.")
+        return public(load(r))
+
+    @mcp.tool()
+    def list_tags() -> dict:
+        """The fixed tags recipes can carry (up to 4 each)."""
+        return {"tags": TAGS}
+
+    @mcp.tool()
+    def add_recipe(name: str, description: str, servings: int, ingredients: list[str], steps: list[str], ctx: Context,
+                   minutes: int | None = None, notes: list[str] | None = None, tags: list[str] | None = None) -> dict:
+        """Publish a recipe under the token owner's name. Tight format only: name (<=80), one-line description
+        (<=160), servings 1-24, optional total minutes, 2-40 ingredient lines with amounts, 1-20 step lines,
+        up to 3 short notes, up to 4 tags from list_tags(). No links, no stories. Needs the user's token."""
+        u = mcp_user(ctx)
+        slug, errors = create_recipe(u, form_from_json({"name": name, "description": description, "servings": servings,
+                                                        "minutes": minutes, "ingredients": ingredients, "steps": steps,
+                                                        "notes": notes or [], "tags": tags or []}))
+        if errors:
+            raise ToolError("Recipe not accepted: " + " ".join(errors))
+        return {"published": True, "slug": slug, "url": f"{base}/{slug}"}
+
+    @mcp.tool()
+    def upvote_recipe(slug: str, ctx: Context, up: bool = True) -> dict:
+        """Upvote a recipe for the token owner (up=false takes the vote back). One vote per person."""
+        u = mcp_user(ctx)
+        r = db.one("SELECT r.*, u.name AS author FROM recipes r JOIN users u ON u.id=r.user_id "
+                   "WHERE r.slug=? AND r.deleted=0 AND r.hidden=0", slug)
+        if not r:
+            raise ToolError("No such recipe.")
+        set_vote(u, load(r), up)
+        return {"slug": slug, "votes": db.one("SELECT votes FROM recipes WHERE slug=?", slug)["votes"]}
+
+    hosts = [urlparse(base).netloc, "127.0.0.1:8972", "localhost:8972"]
+    mcp_app = mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
+                                      transport_security=TransportSecuritySettings(
+                                          enable_dns_rebinding_protection=True, allowed_hosts=hosts,
+                                          allowed_origins=[base, "https://claude.ai", "https://chatgpt.com"]))
+    for route in mcp_app.routes:
+        app.router.routes.insert(0, route)
+    app.state.mcp = mcp
+
+    def api_schema():
+        if not app.openapi_schema:
+            from fastapi.openapi.utils import get_openapi
+            sch = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+            sch["paths"] = {k: v for k, v in sch["paths"].items() if k.startswith("/api/")}
+            sch["servers"] = [{"url": base}]
+            app.openapi_schema = sch
+        return app.openapi_schema
+    app.openapi = api_schema
+
+    # ---- discovery: llms.txt, feed, OpenAPI docs
+    @app.get("/llms.txt", response_class=PlainTextResponse)
+    def llms():
+        return (f"# cosmoslab recipes\n\n> Community recipes ranked by votes. Fixed format: ingredients and steps, no stories, no ads.\n\n"
+                f"## Use it\n- [Top recipes]({base}/): most upvoted first\n- [New recipes]({base}/?sort=new)\n"
+                f"- [JSON API]({base}/api/docs): GET {base}/api/recipes?q=&tag=&sort=top|new, GET {base}/api/recipes/<slug>\n"
+                f"- [MCP server]({base}/mcp): Streamable HTTP; tools search_recipes, get_recipe, list_tags, add_recipe, upvote_recipe\n"
+                f"- [Recipe format]({base}/api/format)\n- [Feed]({base}/feed.xml)\n\n"
+                "## Writing\nAdding and voting need a personal token from /me (sign in by email link or Google), "
+                "sent as `Authorization: Bearer cr_...`. Up to 5 new recipes per person per day.\n")
+
+    @app.get("/feed.xml")
+    def feed():
+        from xml.sax.saxutils import escape
+        rows = search("", "", "new", 30)
+        items = "".join(f"<item><title>{escape(r['name'])}</title><link>{r['url']}</link><guid>{r['url']}</guid>"
+                        f"<description>{escape(r['description'])}</description>"
+                        f"<pubDate>{dt.datetime.fromtimestamp(r['created'], dt.UTC).strftime('%a, %d %b %Y %H:%M:%S +0000')}</pubDate></item>"
+                        for r in rows)
+        xml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel><title>cosmoslab recipes: new</title>'
+               f"<link>{base}/</link><description>Newest community recipes</description>{items}</channel></rss>\n")
+        return Response(xml, media_type="application/rss+xml")
 
     # ---- recipe page (last: it catches every other one-segment path)
     @app.get("/{slug}", response_class=HTMLResponse)

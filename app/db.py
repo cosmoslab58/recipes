@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS votes (
 CREATE TABLE IF NOT EXISTS reports (
   user_id INTEGER NOT NULL, recipe_id INTEGER NOT NULL, reason TEXT NOT NULL, created REAL NOT NULL,
   PRIMARY KEY (user_id, recipe_id));
+CREATE TABLE IF NOT EXISTS api_tokens (
+  hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL,
+  created REAL NOT NULL, last_used REAL);
 CREATE TABLE IF NOT EXISTS events (kind TEXT NOT NULL, key TEXT NOT NULL, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS events_k ON events(kind, key, ts);
 CREATE INDEX IF NOT EXISTS recipes_top ON recipes(deleted, hidden, votes DESC, created DESC);

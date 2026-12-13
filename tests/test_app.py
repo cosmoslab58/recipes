@@ -15,7 +15,8 @@ def c(tmp_path):
     mail.OUTBOX.clear()
     app = create_app({"BASE_URL": "http://testserver", "DATA_DIR": str(tmp_path), "OWNER_EMAILS": OWNER,
                       "MAIL_HOST": "", "INDEXNOW_KEY": ""})
-    return TestClient(app)
+    with TestClient(app) as client:
+        yield client
 
 
 def sign_in(c, email, name=None):
@@ -169,3 +170,57 @@ def test_turnstile_blocks_email_link_without_token(tmp_path, monkeypatch):
     assert c.post("/login", data={"email": "a@example.com"}, headers=H).status_code == 400
     assert c.post("/login", data={"email": "a@example.com", "cf-turnstile-response": "good"}, headers=H).status_code == 200
     assert seen == ["", "good"]
+
+
+def make_token(c, email="t@example.com", name="Tok"):
+    sign_in(c, email, name)
+    r = c.post("/me/tokens", data={"label": "test"}, headers=H)
+    return re.search(r"(cr_[A-Za-z0-9_-]+)", r.text).group(1)
+
+
+API = {"name": "Egg Bites", "description": "Baked egg and cottage cheese bites.", "servings": 6, "minutes": 30,
+       "ingredients": ["6 eggs", "1 cup cottage cheese"], "steps": ["Blend.", "Bake 30 minutes at 350F."],
+       "tags": ["breakfast", "high protein"]}
+
+
+def test_api_read_write(c):
+    assert c.get("/api/recipes").json()["recipes"][0]["slug"] == "voodoo-style-chicken-andouille-pasta"
+    assert "steps" in c.get("/api/recipes/voodoo-style-chicken-andouille-pasta").json()
+    assert c.post("/api/recipes", json=API).status_code == 401
+    tok = make_token(c)
+    c.cookies.clear()
+    auth = {"authorization": f"Bearer {tok}"}
+    r = c.post("/api/recipes", json=API, headers=auth)
+    assert r.status_code == 201 and r.json()["slug"] == "egg-bites"
+    bad = c.post("/api/recipes", json={**API, "description": "go to example.com"}, headers=auth)
+    assert bad.status_code == 422 and "No links" in " ".join(bad.json()["problems"])
+    assert c.post("/api/recipes/voodoo-style-chicken-andouille-pasta/vote", json={}, headers=auth).json()["votes"] == 1
+    assert c.get("/api/openapi.json").status_code == 200 and "llms" not in c.get("/api/openapi.json").text
+    assert "/mcp" in c.get("/llms.txt").text and "<rss" in c.get("/feed.xml").text
+
+
+MH = {"accept": "application/json, text/event-stream", "content-type": "application/json", "mcp-protocol-version": "2025-06-18"}
+
+
+def rpc(c, method, params=None, headers=None):
+    r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}, headers={**MH, **(headers or {})})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_mcp_tools(c):
+    rpc(c, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+    names = {t["name"] for t in rpc(c, "tools/list")["result"]["tools"]}
+    assert names == {"search_recipes", "get_recipe", "list_tags", "add_recipe", "upvote_recipe"}
+    found = rpc(c, "tools/call", {"name": "search_recipes", "arguments": {"query": "andouille"}})["result"]
+    assert "voodoo" in found["content"][0]["text"]
+    got = rpc(c, "tools/call", {"name": "get_recipe", "arguments": {"slug": "voodoo-style-chicken-andouille-pasta"}})["result"]
+    assert "cottage cheese" in got["content"][0]["text"]
+    no = rpc(c, "tools/call", {"name": "add_recipe", "arguments": {k: API[k] for k in ("name", "description", "servings", "ingredients", "steps")}})
+    assert no["result"]["isError"] and "token" in no["result"]["content"][0]["text"]
+    tok = make_token(c, "m@example.com", "Mo")
+    c.cookies.clear()
+    ok = rpc(c, "tools/call", {"name": "add_recipe", "arguments": {k: API[k] for k in ("name", "description", "servings", "ingredients", "steps")}},
+             {"authorization": f"Bearer {tok}"})["result"]
+    assert not ok["isError"] and "egg-bites" in ok["content"][0]["text"]
+    assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**MH, "host": "evil.example"}).status_code >= 400
