@@ -224,3 +224,5 @@ def test_mcp_tools(c):
              {"authorization": f"Bearer {tok}"})["result"]
     assert not ok["isError"] and "egg-bites" in ok["content"][0]["text"]
     assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**MH, "host": "evil.example"}).status_code >= 400
+def test_privacy(c):
+    assert "never shown" in c.get("/privacy").text

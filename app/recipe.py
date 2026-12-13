@@ -7,7 +7,7 @@ TAGS = ["breakfast", "lunch", "dinner", "side", "dessert", "snack", "drink", "hi
 LIMITS = {"name": 80, "description": 160, "ingredient": 120, "step": 400, "note": 200}
 MAX = {"ingredients": 40, "steps": 20, "notes": 3, "tags": 4}
 LINK = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(com|net|org|io|co|ly|me|info|biz|xyz|shop|site|link)\b", re.IGNORECASE)
-RESERVED = {"login", "logout", "me", "new", "admin", "static", "healthz", "sitemap.xml", "robots.txt", "favicon.svg", "about"}
+RESERVED = {"login", "logout", "me", "new", "admin", "static", "healthz", "sitemap.xml", "robots.txt", "favicon.svg", "about", "privacy", "api", "mcp", "auth", "feed.xml", "llms.txt"}
 
 
 def lines(text: str) -> list[str]:

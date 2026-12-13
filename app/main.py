@@ -285,6 +285,10 @@ def create_app(env: dict | None = None) -> FastAPI:
                 "Disallow: /*/edit\nDisallow: /*?\n"
                 f"Sitemap: {base}/sitemap.xml\n")
 
+    @app.get("/privacy", response_class=HTMLResponse)
+    def privacy(request: Request):
+        return page(request, "privacy.html")
+
     @app.get("/sitemap.xml")
     def sitemap():
         rows = db.q("SELECT slug, updated FROM recipes WHERE deleted=0 AND hidden=0 ORDER BY created DESC LIMIT 45000")
