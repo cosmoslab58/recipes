@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Recipes{% endblock %} · cosmoslab</title>
+<meta name="description" content="{% block desc %}Favorite recipes, written out plainly.{% endblock %}">
+<link rel="canonical" href="{% block canonical %}{{ base }}/{% endblock %}">
+<meta property="og:type" content="{% block ogtype %}website{% endblock %}">
+<meta property="og:title" content="{{ self.title() }}">
+<meta property="og:description" content="{{ self.desc() }}">
+<meta property="og:url" content="{{ self.canonical() }}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top"><a class="brand" href="/">cosmoslab <span>recipes</span></a></header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer>© {{ year }} cosmoslab</footer>
+</body>
+</html>

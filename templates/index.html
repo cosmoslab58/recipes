@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Recipes</h1>
+<p class="lede">Favorite recipes, written out plainly.</p>
+<label class="search"><span>Search recipes</span>
+<input id="q" type="search" placeholder="Search by name or ingredient" autocomplete="off"></label>
+<ul class="list" id="list">
+{% for r in recipes %}
+<li data-search="{{ r.search }}"><a href="/{{ r.slug }}/"><strong>{{ r.name }}</strong>
+<span>{{ r.description }}</span></a></li>
+{% endfor %}
+</ul>
+<p id="none" hidden>No recipes match that.</p>
+<script src="/search.js" defer></script>
+{% endblock %}
