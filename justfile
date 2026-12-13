@@ -18,3 +18,7 @@ deploy-local: test
 
 prune:
     docker builder prune -f --filter until=72h
+
+# Tell Bing and other IndexNow engines about every page (run after a deploy that adds recipes).
+ping:
+    python3 tools/indexnow.py d80d1a1e132a116f1a747daa160a9db3
