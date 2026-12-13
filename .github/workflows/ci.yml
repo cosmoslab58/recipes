@@ -1,0 +1,29 @@
+name: Test and Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/nathan/.local/bin
+
+# A push to main builds, checks and deploys the Portainer stack `recipes` (recipes.cosmoslab.dev).
+jobs:
+  test-and-deploy:
+    runs-on: self-hosted
+    concurrency:
+      group: deploy-recipes
+      cancel-in-progress: false
+    steps:
+      - name: Pull latest code (deploy only a clean origin/main)
+        run: |
+          cd /home/nathan/projects/recipes
+          git pull --ff-only
+          test "$(git rev-parse --abbrev-ref HEAD)" = main
+          git fetch -q origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          if [ -n "$(git status --porcelain)" ]; then git status --short; exit 1; fi
+      - run: just --justfile /home/nathan/projects/recipes/justfile test
+      - name: Build and redeploy the Portainer stack (rolls back unless healthy)
+        run: just --justfile /home/nathan/projects/recipes/justfile deploy-local
