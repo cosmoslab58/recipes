@@ -77,11 +77,13 @@ footer { padding-top: 1rem; padding-bottom: 2rem; color: var(--soft); font-size:
   h2 { font-size: 14pt; margin: 1rem 0 .3rem; break-after: avoid; }
   .ingredients { columns: 2; column-gap: 2rem; }
   .ingredients li, .steps li { break-inside: avoid; }
-  .ingredients input { appearance: none; width: .8em; height: .8em; border: 1px solid #000; margin-right: .3rem; vertical-align: -.05em; }
+  .ingredients label { display: flex; gap: .35rem; align-items: baseline; }
+  .ingredients li { border: 0; padding: .1rem 0; }
+  .ingredients input { flex-shrink: 0; appearance: none; width: .8em; height: .8em; border: 1px solid #000; margin-right: .3rem; vertical-align: -.05em; }
   .steps li { margin-bottom: .45rem; }
   .printurl { display: block; margin-top: 1.2rem; font-size: 9pt; color: #444; }
 }
-.btn { display: inline-block; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; text-decoration: none; font-weight: 600; }
+.btn { display: inline-block; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); text-decoration: none; font-weight: 600; }
 .or { color: var(--soft); font-size: .9rem; margin: 1rem 0 .5rem; }
 code { font-size: .9em; background: #f1eee6; padding: .1rem .3rem; border-radius: 4px; }
 .tok { display: inline-block; margin-top: .4rem; word-break: break-all; user-select: all; }
