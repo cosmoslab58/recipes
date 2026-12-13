@@ -1,4 +1,4 @@
-"""Outgoing mail through the house relay (no credentials; it signs as service@cosmoslab.dev)."""
+"""Outgoing mail over plain SMTP (MAIL_HOST:MAIL_PORT). With no MAIL_HOST, mail is kept in OUTBOX and printed (local dev)."""
 import logging
 import smtplib
 from email.message import EmailMessage
@@ -13,6 +13,7 @@ def send(host: str, port: int, sender: str, to: str, subject: str, body: str) ->
     m.set_content(body)
     if not host:
         OUTBOX.append(m)
+        print(f"--- mail to {to}: {subject}\n{body}", flush=True)
         return
     try:
         with smtplib.SMTP(host, port, timeout=20) as s:
