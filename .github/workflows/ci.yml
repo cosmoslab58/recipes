@@ -3,18 +3,32 @@ name: Test and Deploy
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
-env:
-  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/nathan/.local/bin
+permissions:
+  contents: read
 
-# A push to main builds, checks and deploys the Portainer stack `recipes` (recipes.cosmoslab.dev).
 jobs:
-  test-and-deploy:
-    runs-on: self-hosted
+  # Pull requests and pushes: tests and lint on GitHub's own machines.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: RECIPES_NO_APP=1 uv run -q --python 3.13 --with-requirements requirements.txt --with pytest --with httpx pytest -q
+      - run: uvx ruff check --line-length 130 app tests
+
+  # Only main of this repo deploys recipes.cosmoslab.dev. The runner group allows only this file at refs/heads/main.
+  deploy:
+    needs: [test]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'cosmoslab58/recipes'
+    runs-on: [self-hosted, bodhi-public]
     concurrency:
       group: deploy-recipes
       cancel-in-progress: false
+    env:
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/nathan/.local/bin
     steps:
       - name: Pull latest code (deploy only a clean origin/main)
         run: |
@@ -24,7 +38,5 @@ jobs:
           git fetch -q origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
           if [ -n "$(git status --porcelain)" ]; then git status --short; exit 1; fi
-      - run: just --justfile /home/nathan/projects/recipes/justfile test
-      - run: just --justfile /home/nathan/projects/recipes/justfile lint
       - name: Build and redeploy the Portainer stack (rolls back unless healthy)
         run: just --justfile /home/nathan/projects/recipes/justfile deploy-local
