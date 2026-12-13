@@ -11,7 +11,7 @@ services:
     restart: unless-stopped
     user: "1000:1000"
     entrypoint: ["sh", "-c", "set -a; . /run/secrets/recipes.env; set +a; exec \"$$@\"", "--"]
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8972", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8972", "--proxy-headers", "--forwarded-allow-ips", "192.168.4.120"]
     environment:
       BASE_URL: https://recipes.cosmoslab.dev
       DATA_DIR: /data

@@ -226,3 +226,24 @@ def test_mcp_tools(c):
     assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**MH, "host": "evil.example"}).status_code >= 400
 def test_privacy(c):
     assert "never shown" in c.get("/privacy").text
+
+
+def test_google_state_cannot_be_used_as_login_link(tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    c = _google_app(tmp_path, monkeypatch, {})
+    r = c.get("/auth/google", follow_redirects=False)
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    r = c.post(f"/login/g:{state}", data={"next": "/"}, headers=H, follow_redirects=False)
+    assert r.status_code == 400 and "s" not in r.cookies
+
+
+def test_next_is_cleaned_in_mail_and_redirects(c):
+    mail.OUTBOX.clear()
+    c.post("/login", data={"email": "n@example.com", "next": "/\n\nURGENT call 555"}, headers=H)
+    assert "URGENT" not in mail.OUTBOX[-1].get_content()
+    assert c.get("/login?next=//evil.example").text.count("//evil.example") == 0
+
+
+def test_lookalike_test_origin_rejected(c):
+    r = c.post("/login", data={"email": "x@example.com"}, headers={"origin": "http://testserver.evil.com"})
+    assert r.status_code == 403

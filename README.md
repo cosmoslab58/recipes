@@ -56,7 +56,7 @@ mkdir -p data && sudo chown 1000:1000 data
 docker compose up -d --build
 ```
 
-Put any HTTPS reverse proxy in front of port 8972. Without `MAIL_HOST`, sign-in links are printed to the container log, which is enough to try it out. Turnstile, Google sign-in and IndexNow are optional; see `.env.example`.
+Put any HTTPS reverse proxy in front of port 8972 (the example binds it to 127.0.0.1) and set `FORWARDED_ALLOW_IPS` to the address the proxy connects from. Without `MAIL_HOST`, sign-in links are printed to the container log, which is enough to try it out. Turnstile, Google sign-in and IndexNow are optional; see `.env.example`.
 
 Develop locally with [uv](https://docs.astral.sh/uv/) and [just](https://just.systems): `just dev`, `just test`, `just lint`.
 

@@ -58,6 +58,10 @@ def h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+SAFE_NEXT = re.compile(r"/[A-Za-z0-9/_\-?=&#.%+]*")
+EMAIL = re.compile(r"[^@\s{}\"]{1,100}@[^@\s{}\"]{1,100}\.[^@\s{}\"]{1,50}")
+
+
 def create_app(env: dict | None = None) -> FastAPI:
     e = {**os.environ, **(env or {})}
     base = e.get("BASE_URL", "https://recipes.cosmoslab.dev").rstrip("/")
@@ -150,9 +154,13 @@ def create_app(env: dict | None = None) -> FastAPI:
     def ip(request: Request) -> str:
         return request.client.host if request.client else "?"
 
+    def safe_next(n: str) -> str:
+        """Only a same-site path made of URL-safe characters; anything else goes home."""
+        return n if SAFE_NEXT.fullmatch(n or "") and not n.startswith("//") else "/"
+
     def same_origin(request: Request) -> bool:
         src = request.headers.get("origin") or request.headers.get("referer") or ""
-        return urlparse(src).netloc == urlparse(base).netloc or (not secure and src.startswith("http://testserver"))
+        return urlparse(src).netloc == urlparse(base).netloc or (not secure and urlparse(src).netloc == "testserver")
 
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         return tpl.TemplateResponse(request, name, {"me": me(request), "is_owner": is_owner(me(request)), **ctx},
@@ -312,15 +320,15 @@ def create_app(env: dict | None = None) -> FastAPI:
     # ---- sign in by emailed link
     @app.get("/login", response_class=HTMLResponse)
     def login_form(request: Request, next: str = "/"):
-        return page(request, "login.html", next=next if next.startswith("/") and not next.startswith("//") else "/")
+        return page(request, "login.html", next=safe_next(next))
 
     @app.post("/login", response_class=HTMLResponse)
     async def login_send(request: Request, email: str = Form(""), next: str = Form("/"), website: str = Form("")):
         if not same_origin(request):
             return bad_request()
         email = email.strip().lower()
-        nxt = next if next.startswith("/") and not next.startswith("//") else "/"
-        if website or "@" not in email or len(email) > 200 or " " in email:
+        nxt = safe_next(next)
+        if website or len(email) > 200 or not EMAIL.fullmatch(email):
             return page(request, "login.html", 400, next=nxt, error="Enter a valid email address.")
         if ts_secret:
             f = await request.form()
@@ -329,7 +337,7 @@ def create_app(env: dict | None = None) -> FastAPI:
         if db.allow("login-email", email, 3, 3600) and db.allow("login-ip", ip(request), 10, 3600):
             tok = secrets.token_urlsafe(32)
             db.run("INSERT INTO login_links VALUES (?,?,?,0)", h(tok), email, time.time() + LINK_MINUTES * 60)
-            link = f"{base}/login/{tok}?next={nxt}"
+            link = f"{base}/login/{tok}?next={urllib.parse.quote(nxt, safe='/')}"
             threading.Thread(target=mail.send, daemon=True, args=(
                 mail_host, mail_port, sender, email, "Your sign-in link for cosmoslab recipes",
                 (f"Open this link to sign in to cosmoslab recipes:\n\n{link}\n\n"
@@ -339,14 +347,14 @@ def create_app(env: dict | None = None) -> FastAPI:
     @app.get("/login/{tok}", response_class=HTMLResponse)
     def login_confirm(request: Request, tok: str, next: str = "/"):
         # A button, not an automatic sign-in: mail scanners open links, and must not use them up.
-        return page(request, "login_confirm.html", tok=tok, next=next)
+        return page(request, "login_confirm.html", tok=tok, next=safe_next(next))
 
     @app.post("/login/{tok}")
     def login_finish(request: Request, tok: str, next: str = Form("/")):
         if not same_origin(request):
             return bad_request()
-        r = db.one("SELECT * FROM login_links WHERE hash=?", h(tok))
-        if not r or r["used"] or r["expires"] < time.time():
+        r = None if tok.startswith("g:") else db.one("SELECT * FROM login_links WHERE hash=?", h(tok))
+        if not r or r["used"] or r["expires"] < time.time() or not EMAIL.fullmatch(r["email"] or ""):
             return page(request, "login.html", 400, next="/", error="That link has expired or was already used. Ask for a new one.")
         db.run("UPDATE login_links SET used=1 WHERE hash=?", h(tok))
         return start_session(r["email"], next)
@@ -358,7 +366,7 @@ def create_app(env: dict | None = None) -> FastAPI:
         s = secrets.token_urlsafe(32)
         db.run("INSERT INTO sessions VALUES (?,?,?)", h(s), uid, time.time() + SESSION_DAYS * 86400)
         has_name = db.one("SELECT name FROM users WHERE id=?", uid)["name"]
-        nxt = next if next.startswith("/") and not next.startswith("//") else "/"
+        nxt = safe_next(next)
         resp = RedirectResponse(nxt if has_name else f"/me?next={nxt}", status_code=303)
         resp.set_cookie("s", s, max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax")
         return resp
@@ -371,7 +379,7 @@ def create_app(env: dict | None = None) -> FastAPI:
         if not db.allow("google-ip", ip(request), 30, 3600):
             return PlainTextResponse("Too many sign-in attempts. Try again later.", status_code=429)
         state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
-        nxt = next if next.startswith("/") and not next.startswith("//") else "/"
+        nxt = safe_next(next)
         db.run("INSERT INTO login_links VALUES (?,?,?,0)", h("g:" + state), json.dumps({"v": verifier, "next": nxt}),
                time.time() + 600)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -455,7 +463,7 @@ def create_app(env: dict | None = None) -> FastAPI:
         if err:
             return me_render(request, u, 400, next=next, error=err, name_value=name)
         db.run("UPDATE users SET name=? WHERE id=?", name, u["id"])
-        nxt = next if next.startswith("/") and not next.startswith("//") else "/"
+        nxt = safe_next(next)
         return RedirectResponse(nxt, status_code=303)
 
     # ---- posting and editing

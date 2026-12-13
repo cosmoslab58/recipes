@@ -10,6 +10,6 @@ services:
     volumes:
       - ./data:/data
     ports:
-      - "8972:8972"
+      - "127.0.0.1:8972:8972"   # reachable only from this machine's reverse proxy
     read_only: true
     tmpfs: [/tmp]
