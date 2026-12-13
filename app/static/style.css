@@ -65,7 +65,22 @@ button.link { background: none; color: var(--soft); padding: 0; text-decoration:
 .plain { padding-left: 1.2rem; }
 .pager { display: flex; gap: 1rem; }
 footer { padding-top: 1rem; padding-bottom: 2rem; color: var(--soft); font-size: .85rem; }
-@media print { .top, .actions, footer, .vote, .ingredients input { display: none; } body { background: #fff; font-size: 12pt; } }
+.printbar { margin: .25rem 0 .5rem; }
+.printurl { display: none; }
+@media print {
+  @page { margin: 1.5cm; }
+  .top, .actions, footer, .vote, .printbar, .warn, nav, header { display: none !important; }
+  body { background: #fff; color: #000; font-size: 13pt; line-height: 1.45; }
+  main, article { max-width: none; margin: 0; padding: 0; }
+  a { color: #000; text-decoration: none; }
+  h1 { font-size: 20pt; margin: 0 0 .2rem; }
+  h2 { font-size: 14pt; margin: 1rem 0 .3rem; break-after: avoid; }
+  .ingredients { columns: 2; column-gap: 2rem; }
+  .ingredients li, .steps li { break-inside: avoid; }
+  .ingredients input { appearance: none; width: .8em; height: .8em; border: 1px solid #000; margin-right: .3rem; vertical-align: -.05em; }
+  .steps li { margin-bottom: .45rem; }
+  .printurl { display: block; margin-top: 1.2rem; font-size: 9pt; color: #444; }
+}
 .btn { display: inline-block; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; text-decoration: none; font-weight: 600; }
 .or { color: var(--soft); font-size: .9rem; margin: 1rem 0 .5rem; }
 code { font-size: .9em; background: #f1eee6; padding: .1rem .3rem; border-radius: 4px; }
