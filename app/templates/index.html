@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block canon %}{% if not q and not tag and sort == "top" and page_no == 1 %}<link rel="canonical" href="{{ base }}/">{% endif %}{% endblock %}
+{% block robots %}{% if q or tag or sort != "top" or page_no > 1 %}<meta name="robots" content="noindex, follow">{% endif %}{% endblock %}
+{% block main %}
+<form class="find" method="get" action="/">
+<input type="search" name="q" value="{{ q }}" placeholder="Search by name or ingredient" aria-label="Search recipes">
+<select name="tag" aria-label="Tag"><option value="">All</option>{% for t in tags_all %}<option{% if t == tag %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+<input type="hidden" name="sort" value="{{ sort }}">
+<button>Search</button>
+</form>
+<p class="tabs"><a href="/?sort=top{% if q %}&q={{ q|urlencode }}{% endif %}{% if tag %}&tag={{ tag|urlencode }}{% endif %}" class="{{ 'on' if sort == 'top' }}">Top</a>
+<a href="/?sort=new{% if q %}&q={{ q|urlencode }}{% endif %}{% if tag %}&tag={{ tag|urlencode }}{% endif %}" class="{{ 'on' if sort == 'new' }}">New</a></p>
+<ol class="list">
+{% for r in recipes %}
+<li id="r-{{ r.slug }}">{% include "_vote.html" %}
+<a href="/{{ r.slug }}"><strong>{{ r.name }}</strong><span>{{ r.description }}</span>
+<small>{{ r.author or "cosmoslab" }} · {{ r.servings }} servings{% if r.minutes %} · {{ r.minutes }} min{% endif %}{% for t in r.tags %} · {{ t }}{% endfor %}</small></a></li>
+{% else %}
+<li class="empty">No recipes match that.</li>
+{% endfor %}
+</ol>
+{% if more or page_no > 1 %}<p class="pager">{% if page_no > 1 %}<a href="/?sort={{ sort }}&q={{ q|urlencode }}&tag={{ tag|urlencode }}&page_no={{ page_no - 1 }}">Previous</a>{% endif %}
+{% if more %}<a href="/?sort={{ sort }}&q={{ q|urlencode }}&tag={{ tag|urlencode }}&page_no={{ page_no + 1 }}">Next</a>{% endif %}</p>{% endif %}
+{% endblock %}

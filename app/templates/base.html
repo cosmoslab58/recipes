@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Recipes{% endblock %} · cosmoslab recipes</title>
+<meta name="description" content="{% block desc %}Recipes people actually cook, voted to the top. Ingredients and steps, nothing else.{% endblock %}">
+{% block canon %}{% endblock %}
+{% block robots %}{% endblock %}
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v=2">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+<a class="brand" href="/">cosmoslab <span>recipes</span></a>
+<nav><a href="/new">Add a recipe</a>{% if me %}<a href="/me">{{ me.name or "You" }}</a>{% if is_owner %}<a href="/admin">Review</a>{% endif %}{% else %}<a href="/login">Sign in</a>{% endif %}</nav>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer>Ingredients and steps, nothing else. Recipes are posted by their authors. © {{ year }} cosmoslab</footer>
+</body>
+</html>

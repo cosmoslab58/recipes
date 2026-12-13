@@ -1,5 +1,7 @@
-# bodhi's deployment: Portainer stack `recipes`, served at https://recipes.cosmoslab.dev through
-# edge Caddy (-> 192.168.4.113:8972). Deploy: `just deploy-local`. Edit here, not in Portainer.
+# bodhi's deployment: Portainer stack `recipes`, the public site https://recipes.cosmoslab.dev through
+# edge Caddy (-> 192.168.4.113:8972). Deploy: push to main (CI) or `just deploy-local`. Edit here, not in Portainer.
+# Owner emails and the IndexNow key only in /home/nathan/.secrets/recipes.env, mounted read-only.
+# Data (SQLite) in /home/nathan/data/recipes; bodhi's PBS snapshot backs it up.
 name: recipes
 services:
   web:
@@ -7,6 +9,18 @@ services:
     pull_policy: never   # built on bodhi
     container_name: recipes
     restart: unless-stopped
+    user: "1000:1000"
+    entrypoint: ["sh", "-c", "set -a; . /run/secrets/recipes.env; set +a; exec \"$$@\"", "--"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8972", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    environment:
+      BASE_URL: https://recipes.cosmoslab.dev
+      DATA_DIR: /data
+      MAIL_HOST: 192.168.4.114
+      MAIL_PORT: "25"
+      TZ: America/Detroit
+    volumes:
+      - /home/nathan/data/recipes:/data
+      - /home/nathan/.secrets/recipes.env:/run/secrets/recipes.env:ro
     labels:
       - com.centurylinklabs.watchtower.enable=false   # locally built; deploy = just deploy-local
       - cosmoslab.repo=/home/nathan/projects/recipes
@@ -15,7 +29,7 @@ services:
       options:
         tag: "{{.Name}}"
     ports:
-      - "8972:8080"
+      - "8972:8972"
     read_only: true
     tmpfs:
       - /tmp
@@ -23,7 +37,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8972/healthz', timeout=4)"]
       interval: 60s
       timeout: 5s
       retries: 3

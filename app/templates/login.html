@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<h1>Sign in</h1>
+{% if sent %}<p>Check your email. A sign-in link is on its way to {{ sent }}. It works once, for 20 minutes.</p>
+{% else %}
+<p class="lede">No password. We email you a link. Your email is never shown to anyone.</p>
+{% if error %}<ul class="errors"><li>{{ error }}</li></ul>{% endif %}
+<form method="post" action="/login" class="edit">
+<label>Email <input name="email" type="email" required autocomplete="email"></label>
+<label class="hp">Website <input name="website" tabindex="-1" autocomplete="off"></label>
+<input type="hidden" name="next" value="{{ next }}">
+<button>Email me a link</button>
+</form>{% endif %}
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ r.name }}{% endblock %}
+{% block desc %}{{ r.description }}{% endblock %}
+{% block canon %}<link rel="canonical" href="{{ r.url }}">{% endblock %}
+{% block robots %}{% if r.hidden %}<meta name="robots" content="noindex">{% endif %}{% endblock %}
+{% block head %}{% if jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}{% endblock %}
+{% block main %}
+<article class="recipe">
+{% if r.hidden %}<p class="warn">Hidden after reports. Only you can see it.</p>{% endif %}
+<div class="head">{% include "_vote.html" %}<div>
+<h1>{{ r.name }}</h1>
+<p class="lede">{{ r.description }}</p>
+<p class="meta">By {{ r.author or "cosmoslab" }} · {{ r.servings }} servings{% if r.minutes %} · {{ r.minutes }} min total{% endif %}{% for t in r.tags %} · <a href="/?tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</p>
+</div></div>
+<h2>Ingredients</h2>
+<ul class="ingredients">{% for i in r.ingredients %}<li><label><input type="checkbox"> {{ i }}</label></li>{% endfor %}</ul>
+<h2>Steps</h2>
+<ol class="steps">{% for s in r.steps %}<li id="step-{{ loop.index }}">{{ s }}</li>{% endfor %}</ol>
+{% if r.notes %}<h2>Notes</h2><ul class="notes">{% for n in r.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+<div class="actions">
+{% if me and (me.id == r.user_id or is_owner) %}
+<a href="/{{ r.slug }}/edit">Edit</a>
+<form method="post" action="/{{ r.slug }}/delete"><button class="link">Delete</button></form>
+{% endif %}
+{% if reported %}<span>Thanks. The report was sent.</span>
+{% elif me and me.id != r.user_id %}
+<details><summary>Report</summary>
+<form method="post" action="/{{ r.slug }}/report">{% for k, v in reasons.items() %}<label><input type="radio" name="reason" value="{{ k }}" required> {{ v }}</label>{% endfor %}<button>Send report</button></form>
+</details>{% endif %}
+</div>
+</article>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Your account{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<h1>Your account</h1>
+{% if error %}<ul class="errors"><li>{{ error }}</li></ul>{% endif %}
+<form method="post" action="/me" class="edit">
+<label>Display name <small>shown on your recipes</small><input name="name" value="{{ name_value or me.name or '' }}" maxlength="30" required></label>
+<input type="hidden" name="next" value="{{ next }}">
+<button>Save</button>
+</form>
+{% if mine %}<h2>Your recipes</h2><ul class="plain">{% for r in mine %}<li><a href="/{{ r.slug }}">{{ r.name }}</a> · {{ r.votes }} votes{% if r.hidden %} · hidden{% endif %}</li>{% endfor %}</ul>{% endif %}
+<form method="post" action="/logout"><button class="link">Sign out</button></form>
+{% endblock %}

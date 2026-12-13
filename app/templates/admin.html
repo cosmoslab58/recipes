@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<h1>Review</h1>
+<h2>Reported or hidden</h2>
+{% for r in flagged %}<div class="mod"><a href="/{{ r.slug }}">{{ r.name }}</a> by {{ r.author }} · {{ r.reports }} report(s): {{ r.why }}{% if r.hidden %} · hidden{% endif %}
+<form method="post" action="/admin/{{ r.slug }}/restore"><button class="link">Keep it</button></form>
+<form method="post" action="/admin/{{ r.slug }}/delete"><button class="link">Delete</button></form>
+<form method="post" action="/admin/{{ r.slug }}/ban"><button class="link">Ban author</button></form></div>
+{% else %}<p>Nothing reported.</p>{% endfor %}
+<h2>Newest</h2>
+{% for r in recent %}<div class="mod"><a href="/{{ r.slug }}">{{ r.name }}</a> by {{ r.author }} · {{ r.created|day }}{% if r.hidden %} · hidden{% endif %}
+<form method="post" action="/admin/{{ r.slug }}/hide"><button class="link">Hide</button></form>
+<form method="post" action="/admin/{{ r.slug }}/delete"><button class="link">Delete</button></form></div>{% endfor %}
+{% endblock %}

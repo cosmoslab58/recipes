@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit recipe" if r else "Add a recipe" }}{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<h1>{{ "Edit recipe" if r else "Add a recipe" }}</h1>
+<p class="lede">Ingredients and steps only. No stories, no links.</p>
+{% if errors %}<ul class="errors">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+<form method="post" action="{{ action }}" class="edit">
+<label>Name <input name="name" value="{{ form.name or '' }}" maxlength="{{ limits.name }}" required></label>
+<label>One-line description <input name="description" value="{{ form.description or '' }}" maxlength="{{ limits.description }}" required></label>
+<div class="row">
+<label>Servings <input name="servings" type="number" min="1" max="24" value="{{ form.servings or '' }}" required></label>
+<label>Total minutes <input name="minutes" type="number" min="1" max="1440" value="{{ form.minutes or '' }}"></label>
+</div>
+<label>Ingredients <small>one per line, with amounts (up to {{ maxes.ingredients }})</small>
+<textarea name="ingredients" rows="10" required>{{ form.ingredients or '' }}</textarea></label>
+<label>Steps <small>one per line, in order (up to {{ maxes.steps }})</small>
+<textarea name="steps" rows="10" required>{{ form.steps or '' }}</textarea></label>
+<label>Notes <small>optional, up to {{ maxes.notes }} short lines</small>
+<textarea name="notes" rows="3">{{ form.notes or '' }}</textarea></label>
+<fieldset><legend>Tags <small>up to {{ maxes.tags }}</small></legend>
+{% for t in tags_all %}<label class="tag"><input type="checkbox" name="tags" value="{{ t }}"{% if t in (form.tags or []) %} checked{% endif %}> {{ t }}</label>{% endfor %}
+</fieldset>
+<button>{{ "Save" if r else "Publish" }}</button>
+</form>
+{% endblock %}

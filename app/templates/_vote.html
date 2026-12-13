@@ -1,0 +1,4 @@
+<form method="post" action="/{{ r.slug }}/vote" class="vote">
+<button type="submit" class="{{ 'on' if r.id in voted else '' }}" aria-label="Upvote {{ r.name }}"{% if me and me.id == r.user_id %} disabled title="Your recipe"{% endif %}>▲</button>
+<span>{{ r.votes }}</span>
+</form>

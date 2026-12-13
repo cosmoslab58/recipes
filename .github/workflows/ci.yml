@@ -25,5 +25,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
           if [ -n "$(git status --porcelain)" ]; then git status --short; exit 1; fi
       - run: just --justfile /home/nathan/projects/recipes/justfile test
+      - run: just --justfile /home/nathan/projects/recipes/justfile lint
       - name: Build and redeploy the Portainer stack (rolls back unless healthy)
         run: just --justfile /home/nathan/projects/recipes/justfile deploy-local

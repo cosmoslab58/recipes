@@ -1,12 +1,11 @@
-FROM python:3.13-slim AS build
-WORKDIR /src
-RUN pip install --no-cache-dir jinja2==3.1.* pyyaml==6.*
-COPY build.py ./
-COPY recipes recipes
-COPY templates templates
-COPY static static
-RUN python build.py /out
-
-FROM nginxinc/nginx-unprivileged:alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /out /usr/share/nginx/html
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /srv
+COPY requirements.txt .
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY app/ app/
+COPY recipes/ recipes/
+RUN useradd -u 1000 -m recipes && mkdir -p /data && chown recipes /data
+USER 1000
+EXPOSE 8972
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8972", "--proxy-headers", "--forwarded-allow-ips", "*"]

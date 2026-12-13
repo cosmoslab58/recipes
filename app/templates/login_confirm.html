@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<h1>Sign in</h1>
+<form method="post" action="/login/{{ tok }}" class="edit"><input type="hidden" name="next" value="{{ next }}"><button>Sign in to cosmoslab recipes</button></form>
+{% endblock %}
