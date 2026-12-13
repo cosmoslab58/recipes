@@ -114,3 +114,58 @@ def test_used_link_cannot_be_reused(c):
     link = re.search(r"http://testserver(/login/[^\s?]+)", mail.OUTBOX.pop().get_content()).group(1)
     assert c.post(link, headers=H, follow_redirects=False).status_code == 303
     assert c.post(link, headers=H).status_code == 400
+
+
+def _google_app(tmp_path, monkeypatch, claims):
+    import base64
+    import io
+    import json as _json
+
+    from app import main as m
+    idt = "x." + base64.urlsafe_b64encode(_json.dumps(claims).encode()).decode().rstrip("=") + ".sig"
+    monkeypatch.setattr(m.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(_json.dumps({"id_token": idt}).encode()))
+    app = create_app({"BASE_URL": "http://testserver", "DATA_DIR": str(tmp_path), "OWNER_EMAILS": OWNER,
+                      "MAIL_HOST": "", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "sec"})
+    return TestClient(app)
+
+
+def _google_login(c):
+    from urllib.parse import parse_qs, urlparse
+    assert "Continue with Google" in c.get("/login").text
+    r = c.get("/auth/google?next=/new", follow_redirects=False)
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    return c.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+
+
+def test_google_sign_in(tmp_path, monkeypatch):
+    import time
+    c = _google_app(tmp_path, monkeypatch, {"aud": "cid", "iss": "https://accounts.google.com",
+                                             "email": "G@Example.com", "email_verified": True, "exp": time.time() + 60})
+    r = _google_login(c)
+    assert r.status_code == 303 and r.headers["location"] == "/me?next=/new"
+    assert "Your account" in c.get("/me").text
+
+
+def test_google_rejects_wrong_audience(tmp_path, monkeypatch):
+    import time
+    c = _google_app(tmp_path, monkeypatch, {"aud": "other", "iss": "https://accounts.google.com",
+                                             "email": "g@example.com", "email_verified": True, "exp": time.time() + 60})
+    assert _google_login(c).status_code == 400
+
+
+def test_google_hidden_without_client(c):
+    assert "Continue with Google" not in c.get("/login").text
+    assert c.get("/auth/google").status_code == 404
+
+
+def test_turnstile_blocks_email_link_without_token(tmp_path, monkeypatch):
+    from app import main as m
+    seen = []
+    monkeypatch.setattr(m, "turnstile_ok", lambda secret, token, ip: seen.append(token) or token == "good")
+    c = TestClient(create_app({"BASE_URL": "http://testserver", "DATA_DIR": str(tmp_path), "MAIL_HOST": "",
+                               "TURNSTILE_SITEKEY": "sk", "TURNSTILE_SECRET": "ss"}))
+    assert 'data-sitekey="sk"' in c.get("/login").text
+    mail.OUTBOX.clear()
+    assert c.post("/login", data={"email": "a@example.com"}, headers=H).status_code == 400
+    assert c.post("/login", data={"email": "a@example.com", "cf-turnstile-response": "good"}, headers=H).status_code == 200
+    assert seen == ["", "good"]

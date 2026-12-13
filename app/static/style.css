@@ -66,3 +66,5 @@ button.link { background: none; color: var(--soft); padding: 0; text-decoration:
 .pager { display: flex; gap: 1rem; }
 footer { padding-top: 1rem; padding-bottom: 2rem; color: var(--soft); font-size: .85rem; }
 @media print { .top, .actions, footer, .vote, .ingredients input { display: none; } body { background: #fff; font-size: 12pt; } }
+.btn { display: inline-block; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; text-decoration: none; font-weight: 600; }
+.or { color: var(--soft); font-size: .9rem; margin: 1rem 0 .5rem; }

@@ -1,5 +1,7 @@
 """cosmoslab recipes: a public, no-nonsense recipe site. Anyone signed in by an emailed link can post
 recipes in a fixed format and upvote; the most-voted recipes rise to the top."""
+import asyncio
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -9,6 +11,7 @@ import re
 import secrets
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -32,6 +35,19 @@ REASONS = {"spam": "Spam or advertising", "offensive": "Offensive", "copied": "C
            "not-recipe": "Not a recipe"}
 
 
+def turnstile_ok(secret: str, token: str, remote_ip: str) -> bool:
+    """Ask Cloudflare whether the Turnstile token from the form is genuine (fails closed)."""
+    if not token:
+        return False
+    body = urllib.parse.urlencode({"secret": secret, "response": token, "remoteip": remote_ip}).encode()
+    try:
+        with urllib.request.urlopen("https://challenges.cloudflare.com/turnstile/v0/siteverify", data=body, timeout=10) as r:
+            return bool(json.load(r).get("success"))
+    except (OSError, ValueError) as ex:
+        log.warning("turnstile check failed: %s", ex)
+        return False
+
+
 def h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -43,13 +59,16 @@ def create_app(env: dict | None = None) -> FastAPI:
     mail_host, mail_port = e.get("MAIL_HOST", ""), int(e.get("MAIL_PORT", "25"))
     sender = e.get("MAIL_FROM", "cosmoslab recipes <service@cosmoslab.dev>")
     indexnow_key = e.get("INDEXNOW_KEY", "")
+    g_id, g_secret = e.get("GOOGLE_CLIENT_ID", ""), e.get("GOOGLE_CLIENT_SECRET", "")
+    ts_key, ts_secret = e.get("TURNSTILE_SITEKEY", ""), e.get("TURNSTILE_SECRET", "")
+    google_token_url = e.get("GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
     secure = base.startswith("https://")
     db = DB(Path(e.get("DATA_DIR", "data")) / "recipes.db")
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.globals.update(base=base, tags_all=TAGS, limits=LIMITS, maxes=MAX, reasons=REASONS,
+    tpl.env.globals.update(google=bool(g_id and g_secret), turnstile=ts_key if ts_secret else "", base=base, tags_all=TAGS, limits=LIMITS, maxes=MAX, reasons=REASONS,
                            year=dt.date.today().year)
     tpl.env.filters["day"] = lambda ts: dt.datetime.fromtimestamp(ts).strftime("%b %-d, %Y")
     tpl.env.filters["iso"] = lambda ts: dt.datetime.fromtimestamp(ts, dt.UTC).date().isoformat()
@@ -149,7 +168,8 @@ def create_app(env: dict | None = None) -> FastAPI:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         resp.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self'; style-src 'self'; "
-                                "script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'")
+                                "script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; "
+                                "form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'")
         return resp
 
     # ---- public pages
@@ -211,13 +231,17 @@ def create_app(env: dict | None = None) -> FastAPI:
         return page(request, "login.html", next=next if next.startswith("/") and not next.startswith("//") else "/")
 
     @app.post("/login", response_class=HTMLResponse)
-    def login_send(request: Request, email: str = Form(""), next: str = Form("/"), website: str = Form("")):
+    async def login_send(request: Request, email: str = Form(""), next: str = Form("/"), website: str = Form("")):
         if not same_origin(request):
             return bad_request()
         email = email.strip().lower()
         nxt = next if next.startswith("/") and not next.startswith("//") else "/"
         if website or "@" not in email or len(email) > 200 or " " in email:
             return page(request, "login.html", 400, next=nxt, error="Enter a valid email address.")
+        if ts_secret:
+            f = await request.form()
+            if not await asyncio.to_thread(turnstile_ok, ts_secret, str(f.get("cf-turnstile-response", "")), ip(request)):
+                return page(request, "login.html", 400, next=nxt, error="The robot check didn't pass. Try again.")
         if db.allow("login-email", email, 3, 3600) and db.allow("login-ip", ip(request), 10, 3600):
             tok = secrets.token_urlsafe(32)
             db.run("INSERT INTO login_links VALUES (?,?,?,0)", h(tok), email, time.time() + LINK_MINUTES * 60)
@@ -241,13 +265,68 @@ def create_app(env: dict | None = None) -> FastAPI:
         if not r or r["used"] or r["expires"] < time.time():
             return page(request, "login.html", 400, next="/", error="That link has expired or was already used. Ask for a new one.")
         db.run("UPDATE login_links SET used=1 WHERE hash=?", h(tok))
-        uid = user_for(r["email"])
+        return start_session(r["email"], next)
+
+    def start_session(email: str, next: str) -> Response:
+        uid = user_for(email)
+        if db.one("SELECT banned FROM users WHERE id=?", uid)["banned"]:
+            return PlainTextResponse("This account can't sign in.", status_code=403)
         s = secrets.token_urlsafe(32)
         db.run("INSERT INTO sessions VALUES (?,?,?)", h(s), uid, time.time() + SESSION_DAYS * 86400)
         has_name = db.one("SELECT name FROM users WHERE id=?", uid)["name"]
         nxt = next if next.startswith("/") and not next.startswith("//") else "/"
         resp = RedirectResponse(nxt if has_name else f"/me?next={nxt}", status_code=303)
         resp.set_cookie("s", s, max_age=SESSION_DAYS * 86400, httponly=True, secure=secure, samesite="lax")
+        return resp
+
+    # ---- sign in with Google (OpenID Connect, code flow with PKCE; only the email is used)
+    @app.get("/auth/google")
+    def google_start(request: Request, next: str = "/"):
+        if not (g_id and g_secret):
+            return page(request, "404.html", 404)
+        if not db.allow("google-ip", ip(request), 30, 3600):
+            return PlainTextResponse("Too many sign-in attempts. Try again later.", status_code=429)
+        state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
+        nxt = next if next.startswith("/") and not next.startswith("//") else "/"
+        db.run("INSERT INTO login_links VALUES (?,?,?,0)", h("g:" + state), json.dumps({"v": verifier, "next": nxt}),
+               time.time() + 600)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        q = urllib.parse.urlencode({"client_id": g_id, "redirect_uri": f"{base}/auth/google/callback",
+                                    "response_type": "code", "scope": "openid email", "state": state,
+                                    "code_challenge": challenge, "code_challenge_method": "S256",
+                                    "prompt": "select_account"})
+        resp = RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{q}", status_code=303)
+        resp.set_cookie("gs", state, max_age=600, httponly=True, secure=secure, samesite="lax")
+        return resp
+
+    @app.get("/auth/google/callback")
+    def google_done(request: Request, state: str = "", code: str = "", error: str = ""):
+        fail = page(request, "login.html", 400, next="/", error="Google sign-in didn't finish. Try again.")
+        if error or not code or not state or request.cookies.get("gs") != state:
+            return fail
+        row = db.one("SELECT * FROM login_links WHERE hash=?", h("g:" + state))
+        if not row or row["used"] or row["expires"] < time.time():
+            return fail
+        db.run("UPDATE login_links SET used=1 WHERE hash=?", h("g:" + state))
+        st = json.loads(row["email"])
+        body = urllib.parse.urlencode({"code": code, "client_id": g_id, "client_secret": g_secret,
+                                       "redirect_uri": f"{base}/auth/google/callback",
+                                       "grant_type": "authorization_code", "code_verifier": st["v"]}).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(google_token_url, data=body), timeout=15) as r:
+                tok = json.load(r)
+            # The ID token came straight from Google's token endpoint over TLS with our client secret,
+            # so its claims are trusted without a signature check (OpenID Connect Core 3.1.3.7).
+            payload = tok["id_token"].split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        except (OSError, KeyError, ValueError, IndexError) as ex:
+            log.warning("google token exchange failed: %s", ex)
+            return fail
+        if (claims.get("aud") != g_id or claims.get("iss") not in ("https://accounts.google.com", "accounts.google.com")
+                or not claims.get("email_verified") or claims.get("exp", 0) < time.time() or not claims.get("email")):
+            return fail
+        resp = start_session(claims["email"].strip().lower(), st["next"])
+        resp.delete_cookie("gs")
         return resp
 
     @app.post("/logout")
