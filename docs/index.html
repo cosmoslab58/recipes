@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cosmoslab recipes: recipes without the life story</title>
+<meta name="description" content="Open-source community recipe site. Ingredients and steps, ranked by votes. Open JSON API and MCP server. Self-host it in one container.">
+<link rel="canonical" href="https://cosmoslab58.github.io/recipes/">
+<meta property="og:title" content="cosmoslab recipes: recipes without the life story">
+<meta property="og:description" content="Ingredients and steps, ranked by votes. Open API, MCP server, one container to self-host.">
+<meta property="og:image" content="https://cosmoslab58.github.io/recipes/recipe-page.jpg">
+<style>
+  :root { --ink: #12162b; --soft: #5a5f73; --line: #e6e2d8; --bg: #fbfaf6; --gold: #b7791f; --code: #f1eee6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .brand { font-weight: 700; text-decoration: none; color: var(--ink); }
+  .brand span { color: var(--gold); }
+  header nav a { color: var(--soft); margin-left: 1rem; }
+  .hero { display: grid; grid-template-columns: 1.1fr .9fr; gap: 2.5rem; align-items: center; margin: 3rem 0 2rem; }
+  h1 { font-size: clamp(2rem, 5vw, 3.1rem); line-height: 1.1; margin: 0 0 1rem; }
+  .lede { font-size: 1.2rem; color: var(--soft); margin: 0 0 1.5rem; }
+  .btns a { display: inline-block; padding: .7rem 1.1rem; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 0 .5rem .5rem 0; }
+  .primary { background: var(--ink); color: #fff; }
+  .secondary { border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  .shot { width: 100%; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(18,22,43,.08); }
+  h2 { font-size: 1.5rem; margin: 3rem 0 .75rem; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
+  .grid h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
+  .grid p { margin: 0; color: var(--soft); }
+  pre { background: var(--code); padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: .9rem; line-height: 1.5; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  p code { background: var(--code); padding: .1rem .3rem; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; max-width: 560px; }
+  td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  a { color: var(--ink); }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9rem; }
+  @media (max-width: 760px) { .hero, .grid { grid-template-columns: 1fr; } header nav a:not(:last-child) { display: none; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <a class="brand" href="https://recipes.cosmoslab.dev">cosmoslab <span>recipes</span></a>
+  <nav><a href="#api">API</a><a href="#mcp">MCP</a><a href="#self-host">Self-host</a><a href="https://github.com/cosmoslab58/recipes">GitHub</a></nav>
+</header>
+
+<section class="hero">
+  <div>
+    <h1>Recipes without the life story.</h1>
+    <p class="lede">Ingredients and steps, ranked by votes. No ads, no pop-ups, no 2,000-word preamble. Open source, with a JSON API and an MCP server for AI assistants.</p>
+    <div class="btns">
+      <a class="primary" href="https://recipes.cosmoslab.dev">Browse recipes</a>
+      <a class="secondary" href="https://github.com/cosmoslab58/recipes">View on GitHub</a>
+    </div>
+  </div>
+  <img class="shot" src="recipe-page.jpg" alt="A recipe page: title, upvote button, print button, and a checklist of ingredients" width="730" height="957">
+</section>
+
+<h2>One shape for every recipe</h2>
+<table>
+  <tr><td>Name</td><td>up to 80 characters</td></tr>
+  <tr><td>Description</td><td>one line</td></tr>
+  <tr><td>Servings, minutes</td><td>numbers</td></tr>
+  <tr><td>Ingredients</td><td>2 to 40 lines</td></tr>
+  <tr><td>Steps</td><td>1 to 20 lines</td></tr>
+  <tr><td>Notes</td><td>up to 3 short lines</td></tr>
+  <tr><td>Tags</td><td>up to 4, from a fixed list</td></tr>
+</table>
+<p>No links and no stories, so there is nothing to scroll past.</p>
+
+<h2>What you get</h2>
+<div class="grid">
+  <div><h3>Votes decide</h3><p>One upvote per person. Sort by Top or New, filter by tag, search by name or ingredient.</p></div>
+  <div><h3>Made for the kitchen</h3><p>Print any recipe to one clean page: tick-box ingredients, then numbered steps.</p></div>
+  <div><h3>No passwords</h3><p>Sign in with an emailed link or with Google. Emails are never shown.</p></div>
+  <div><h3>Moderation built in</h3><p>Rate limits, a robot check, reader reports and an owner review page.</p></div>
+  <div><h3>Found by search</h3><p>schema.org Recipe data, a sitemap, an RSS feed and IndexNow.</p></div>
+  <div><h3>Small and fast</h3><p>Python, FastAPI and SQLite. No JavaScript framework.</p></div>
+</div>
+
+<h2 id="api">Open JSON API</h2>
+<p>Reading needs no key. Adding recipes and voting use a personal token from your account page. <a href="https://recipes.cosmoslab.dev/api/docs">API docs</a></p>
+<pre><code>curl 'https://recipes.cosmoslab.dev/api/recipes?q=chicken&amp;sort=top'
+curl 'https://recipes.cosmoslab.dev/api/recipes/voodoo-style-chicken-andouille-pasta'</code></pre>
+
+<h2 id="mcp">MCP server for AI assistants</h2>
+<p>Listed in the official MCP Registry as <code>dev.cosmoslab/recipes</code>. Tools: search, read, list tags, add and upvote. Add your token as an <code>Authorization</code> header to let your assistant post and vote for you.</p>
+<pre><code>{ "mcpServers": { "recipes": { "type": "http", "url": "https://recipes.cosmoslab.dev/mcp" } } }</code></pre>
+
+<h2 id="self-host">Run your own</h2>
+<p>A family cookbook, a club, a team kitchen: one container and one SQLite file.</p>
+<pre><code>git clone https://github.com/cosmoslab58/recipes &amp;&amp; cd recipes
+cp compose.example.yml compose.yml &amp;&amp; cp .env.example .env   # set BASE_URL and OWNER_EMAILS
+mkdir -p data &amp;&amp; sudo chown 1000:1000 data
+docker compose up -d --build</code></pre>
+<p>Put an HTTPS reverse proxy in front. Without a mail server, sign-in links print to the log, which is enough to try it out.</p>
+
+<footer>MIT licensed · <a href="https://github.com/cosmoslab58/recipes">Source on GitHub</a> · <a href="https://recipes.cosmoslab.dev/privacy">Privacy</a> · made by cosmoslab</footer>
+</main>
+</body>
+</html>
