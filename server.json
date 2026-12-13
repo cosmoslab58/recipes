@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.cosmoslab/recipes",
+  "title": "cosmoslab recipes",
+  "description": "Community recipes ranked by votes. Search, read, add and upvote. No stories, no ads.",
+  "version": "1.0.1",
+  "websiteUrl": "https://recipes.cosmoslab.dev",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://recipes.cosmoslab.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Optional. Bearer token from https://recipes.cosmoslab.dev/me, needed only to add recipes or vote.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/cosmoslab58/recipes",
+    "source": "github"
+  }
+}
