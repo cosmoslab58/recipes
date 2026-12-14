@@ -2,7 +2,12 @@
 
 **Recipes without the life story.** Ingredients and steps, ranked by votes. No ads, no pop-ups, no 2,000-word preamble.
 
-**Live:** [recipes.cosmoslab.dev](https://recipes.cosmoslab.dev) · **Project page:** [cosmoslab58.github.io/recipes](https://cosmoslab58.github.io/recipes/) · **API:** [/api/docs](https://recipes.cosmoslab.dev/api/docs) · **MCP:** `https://recipes.cosmoslab.dev/mcp`
+| | |
+|---|---|
+| **Live site** | [recipes.cosmoslab.dev](https://recipes.cosmoslab.dev) |
+| **Project page** | [cosmoslab58.github.io/recipes](https://cosmoslab58.github.io/recipes/) |
+| **API docs** | [recipes.cosmoslab.dev/api/docs](https://recipes.cosmoslab.dev/api/docs) |
+| **MCP server** | `https://recipes.cosmoslab.dev/mcp` |
 
 Every recipe on the site has the same shape, and the shape is enforced:
 
