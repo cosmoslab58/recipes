@@ -14,8 +14,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: RECIPES_NO_APP=1 uv run -q --python 3.13 --with-requirements requirements.txt --with pytest --with httpx pytest -q
       - run: uvx ruff check --line-length 130 app tests
 
