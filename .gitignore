@@ -5,3 +5,4 @@ __pycache__/
 .env
 compose.yml
 data/
+uv.lock

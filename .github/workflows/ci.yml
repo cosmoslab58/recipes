@@ -19,6 +19,25 @@ jobs:
       - run: RECIPES_NO_APP=1 uv run -q --python 3.13 --with-requirements requirements.txt --with pytest --with httpx pytest -q
       - run: uvx ruff check --line-length 130 app tests
 
+  # Dependabot's pull requests merge themselves once the tests pass, then this workflow deploys main (a merge
+  # made with GITHUB_TOKEN starts no push run). A pull request from a fork never gets a write token.
+  automerge:
+    needs: [test]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'cosmoslab58/recipes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   # Only main of this repo deploys recipes.cosmoslab.dev. The runner group allows only this file at refs/heads/main.
   deploy:
     needs: [test]

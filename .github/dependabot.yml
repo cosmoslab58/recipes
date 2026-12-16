@@ -1,0 +1,19 @@
+# Nightly dependency updates, one grouped pull request per ecosystem (security fixes too). CI tests it
+# and, when it passes, merges and deploys it (ci.yml, job automerge).
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule: {interval: daily, time: "02:15", timezone: America/Detroit}
+    allow: [{dependency-type: all}]
+    groups: {python: {patterns: ["*"]}}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: daily, time: "02:15", timezone: America/Detroit}
+    # a new Python (3.13 -> 3.15) is a deliberate change: the lock is compiled for one Python
+    ignore: [{dependency-name: "*", update-types: ["version-update:semver-major", "version-update:semver-minor"]}]
+    groups: {docker: {patterns: ["*"]}}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: daily, time: "02:15", timezone: America/Detroit}
+    groups: {actions: {patterns: ["*"]}}
