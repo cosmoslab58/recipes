@@ -27,6 +27,7 @@ from fastapi.templating import Jinja2Templates
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import ToolAnnotations
 
 from . import mail
 from .db import DB
@@ -719,20 +720,25 @@ def create_app(env: dict | None = None) -> FastAPI:
                                   "no stories or links. Search first, then get_recipe for the full recipe. Adding or "
                                   f"voting needs the user's personal token from {base}/me, sent as an Authorization: Bearer header."))
 
+    # Hints that tell an assistant which tools only read and which change something people can see
+    reads = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+    publishes = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+    votes = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+
     def mcp_user(ctx: Context):
         u = token_user((ctx.headers or {}).get("authorization"))
         if not u:
             raise ToolError(f"This needs the user's personal token from {base}/me, configured as an Authorization: Bearer header.")
         return u
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def search_recipes(query: str = "", tag: str = "", sort: Literal["top", "new"] = "top", limit: int = 10) -> dict:
         """Search community recipes by name, description or ingredient. Top = most upvoted first; new = newest first.
         `tag` must be one of list_tags(). Returns summaries with a slug for get_recipe."""
         rows = search(query, tag, sort, max(1, min(limit, 50)))
         return {"recipes": [summary(r) for r in rows]}
 
-    @mcp.tool(name="get_recipe")
+    @mcp.tool(name="get_recipe", annotations=reads)
     def mcp_get_recipe(slug: str) -> dict:
         """The full recipe: ingredients, steps, notes, servings, minutes, votes and its web page."""
         r = db.one("SELECT r.*, u.name AS author FROM recipes r JOIN users u ON u.id=r.user_id "
@@ -741,12 +747,12 @@ def create_app(env: dict | None = None) -> FastAPI:
             raise ToolError("No such recipe. Use search_recipes to find a slug.")
         return public(load(r))
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def list_tags() -> dict:
         """The fixed tags recipes can carry (up to 4 each)."""
         return {"tags": TAGS}
 
-    @mcp.tool()
+    @mcp.tool(annotations=publishes)
     def add_recipe(name: str, description: str, servings: int, ingredients: list[str], steps: list[str], ctx: Context,
                    minutes: int | None = None, notes: list[str] | None = None, tags: list[str] | None = None) -> dict:
         """Publish a recipe under the token owner's name. Tight format only: name (<=80), one-line description
@@ -760,7 +766,7 @@ def create_app(env: dict | None = None) -> FastAPI:
             raise ToolError("Recipe not accepted: " + " ".join(errors))
         return {"published": True, "slug": slug, "url": f"{base}/{slug}"}
 
-    @mcp.tool()
+    @mcp.tool(annotations=votes)
     def upvote_recipe(slug: str, ctx: Context, up: bool = True) -> dict:
         """Upvote a recipe for the token owner (up=false takes the vote back). One vote per person."""
         u = mcp_user(ctx)

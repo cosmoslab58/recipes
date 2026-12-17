@@ -210,7 +210,11 @@ def rpc(c, method, params=None, headers=None):
 
 def test_mcp_tools(c):
     rpc(c, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
-    names = {t["name"] for t in rpc(c, "tools/list")["result"]["tools"]}
+    tools = rpc(c, "tools/list")["result"]["tools"]
+    names = {t["name"] for t in tools}
+    hints = {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
+    assert all(isinstance(t["annotations"].get(h), bool) for t in tools for h in hints)
+    assert {t["name"] for t in tools if not t["annotations"]["readOnlyHint"]} == {"add_recipe", "upvote_recipe"}
     assert names == {"search_recipes", "get_recipe", "list_tags", "add_recipe", "upvote_recipe"}
     found = rpc(c, "tools/call", {"name": "search_recipes", "arguments": {"query": "andouille"}})["result"]
     assert "voodoo" in found["content"][0]["text"]
