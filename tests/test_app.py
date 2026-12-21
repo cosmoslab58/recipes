@@ -251,3 +251,30 @@ def test_next_is_cleaned_in_mail_and_redirects(c):
 def test_lookalike_test_origin_rejected(c):
     r = c.post("/login", data={"email": "x@example.com"}, headers={"origin": "http://testserver.evil.com"})
     assert r.status_code == 403
+
+
+def test_a_crafted_line_does_not_hold_up_the_site(c):
+    import time
+
+    from app.recipe import LINK, validate
+    t = time.perf_counter()
+    assert not LINK.search("a-" * 200_000)
+    assert validate({**RECIPE, "steps": "a-" * 200_000})[1] == ["That is too long for a recipe."]
+    assert time.perf_counter() - t < 2
+    for bad in ("see my-site.com", "www.x", "http://x", "go to a.IO now"):
+        assert "No links or web addresses, anywhere." in validate({**RECIPE, "notes": bad})[1]
+    assert validate({**RECIPE, "notes": "Rest 5 min.Then serve."})[1] == []
+
+
+def test_votes_at_the_same_moment_never_drift(c):
+    from concurrent.futures import ThreadPoolExecutor
+    sign_in(c, "a@example.com", "Ann")
+    c.post("/new", data=RECIPE, headers=H)
+    c.cookies.clear()
+    tok = make_token(c, "b@example.com", "Bob")
+    auth = {"Authorization": f"Bearer {tok}"}
+    for on in (True, False, True):
+        with ThreadPoolExecutor(12) as ex:
+            codes = list(ex.map(lambda _, on=on: c.post("/api/recipes/garlic-rice/vote", json={"up": on}, headers=auth).status_code, range(24)))
+        assert set(codes) == {200}
+        assert c.get("/api/recipes/garlic-rice").json()["votes"] == int(on)

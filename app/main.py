@@ -247,12 +247,12 @@ def create_app(env: dict | None = None) -> FastAPI:
         if r["user_id"] == u["id"]:
             return
         has = db.one("SELECT 1 FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"])
-        if has and not on:
-            db.tx([("DELETE FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"]),
-                   ("UPDATE recipes SET votes=votes-1 WHERE id=?", r["id"])])
-        elif on and not has and db.allow("vote", str(u["id"]), 200, 86400):
-            db.tx([("INSERT INTO votes VALUES (?,?,?)", u["id"], r["id"], time.time()),
-                   ("UPDATE recipes SET votes=votes+1 WHERE id=?", r["id"])])
+        if bool(has) == on or (on and not db.allow("vote", str(u["id"]), 200, 86400)):
+            return
+        # Counted from the votes themselves, so two clicks at the same moment cannot drift the total.
+        db.tx([("INSERT OR IGNORE INTO votes VALUES (?,?,?)", u["id"], r["id"], time.time()) if on else
+               ("DELETE FROM votes WHERE user_id=? AND recipe_id=?", u["id"], r["id"]),
+               ("UPDATE recipes SET votes=(SELECT COUNT(*) FROM votes WHERE recipe_id=?) WHERE id=?", r["id"], r["id"])])
 
     def public(r: dict) -> dict:
         return {"slug": r["slug"], "url": r["url"], "name": r["name"], "description": r["description"],
@@ -335,14 +335,17 @@ def create_app(env: dict | None = None) -> FastAPI:
             f = await request.form()
             if not await asyncio.to_thread(turnstile_ok, ts_secret, str(f.get("cf-turnstile-response", "")), ip(request)):
                 return page(request, "login.html", 400, next=nxt, error="The robot check didn't pass. Try again.")
-        if db.allow("login-email", email, 3, 3600) and db.allow("login-ip", ip(request), 10, 3600):
-            tok = secrets.token_urlsafe(32)
-            db.run("INSERT INTO login_links VALUES (?,?,?,0)", h(tok), email, time.time() + LINK_MINUTES * 60)
-            link = f"{base}/login/{tok}?next={urllib.parse.quote(nxt, safe='/')}"
-            threading.Thread(target=mail.send, daemon=True, args=(
-                mail_host, mail_port, sender, email, "Your sign-in link for cosmoslab recipes",
-                (f"Open this link to sign in to cosmoslab recipes:\n\n{link}\n\n"
-                 f"It works once, for {LINK_MINUTES} minutes. If you didn't ask for it, ignore this email.\n"))).start()
+        # The visitor's address first: one over its own limit must not use up someone else's emails.
+        if not db.allow("login-ip", ip(request), 10, 3600) or not db.allow("login-email", email, 3, 3600):
+            return page(request, "login.html", 429, next=nxt,
+                        error="Too many sign-in links were asked for. Use the newest email you have, or try again in an hour.")
+        tok = secrets.token_urlsafe(32)
+        db.run("INSERT INTO login_links VALUES (?,?,?,0)", h(tok), email, time.time() + LINK_MINUTES * 60)
+        link = f"{base}/login/{tok}?next={urllib.parse.quote(nxt, safe='/')}"
+        threading.Thread(target=mail.send, daemon=True, args=(
+            mail_host, mail_port, sender, email, "Your sign-in link for cosmoslab recipes",
+            (f"Open this link to sign in to cosmoslab recipes:\n\n{link}\n\n"
+             f"It works once, for {LINK_MINUTES} minutes. If you didn't ask for it, ignore this email.\n"))).start()
         return page(request, "login.html", next=nxt, sent=email)
 
     @app.get("/login/{tok}", response_class=HTMLResponse)

@@ -73,6 +73,8 @@ class DB:
         now = time.time()
         with self.lock:
             self.c.execute("DELETE FROM events WHERE ts < ?", (now - 86400 * 2,))
+            self.c.execute("DELETE FROM login_links WHERE expires < ?", (now - 86400,))
+            self.c.execute("DELETE FROM sessions WHERE expires < ?", (now,))
             n = self.c.execute("SELECT COUNT(*) FROM events WHERE kind=? AND key=? AND ts>?",
                                (kind, key, now - window)).fetchone()[0]
             if n >= limit:

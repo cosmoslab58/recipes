@@ -5,8 +5,11 @@ import unicodedata
 TAGS = ["breakfast", "lunch", "dinner", "side", "dessert", "snack", "drink", "high protein",
         "vegetarian", "vegan", "gluten free", "quick", "slow cooker", "grill", "meal prep"]
 LIMITS = {"name": 80, "description": 160, "ingredient": 120, "step": 400, "note": 200}
+LONGEST = 20_000   # characters in a whole form; the limits below allow about 14,000
 MAX = {"ingredients": 40, "steps": 20, "notes": 3, "tags": 4}
-LINK = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(com|net|org|io|co|ly|me|info|biz|xyz|shop|site|link)\b", re.IGNORECASE)
+# One character before the dot is enough to find a name.com; matching the whole name was quadratic and let one
+# long line of "a-a-a-" hold up the site for minutes.
+LINK = re.compile(r"https?://|www\.|[a-z0-9-]\.(com|net|org|io|co|ly|me|info|biz|xyz|shop|site|link)\b", re.IGNORECASE)
 RESERVED = {"login", "logout", "me", "new", "admin", "static", "healthz", "sitemap.xml", "robots.txt", "favicon.svg", "about", "privacy", "api", "mcp", "auth", "feed.xml", "llms.txt"}
 
 
@@ -26,6 +29,8 @@ def clean(s: str) -> str:
 
 def validate(form: dict) -> tuple[dict, list[str]]:
     err = []
+    if sum(len(str(v or "")) for v in form.values()) > LONGEST:
+        return {}, ["That is too long for a recipe."]
     r = {
         "name": clean(form.get("name")),
         "description": clean(form.get("description")),
